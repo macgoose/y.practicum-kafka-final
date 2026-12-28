@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: shop-api
+  main:
+    web-application-type: none
+    banner-mode: 'off'
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+
+shop:
+  products-file: classpath:products.json
+  topic: shop.products.raw
