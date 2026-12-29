@@ -79,11 +79,11 @@ curl -fsS http://localhost:8081/subjects
 bash kafka/register-schemas.sh
 ```
 
-По умолчанию приложения используют Registry на `http://localhost:8081`. При другом адресе задайте `SCHEMA_REGISTRY_URL`. Они используют зарегистрированные схемы из репозитория.
+По умолчанию приложения используют Registry на `http://localhost:8081`. При другом адресе задайте `SCHEMA_REGISTRY_URL`. Перед первой отправкой приложение загружает версию 1 схемы для своего топика через HTTP. Чтобы выбрать другую зарегистрированную версию, передайте `--shop.schema-version=N` или `--client.schema-version=N`. JSON-файлы схем из `kafka/schemas/` используются скриптом регистрации.
 
 ```bash
-mvn -f shop-api/pom.xml package
-mvn -f client-api/pom.xml package
+mvn -f shop-api/pom.xml clean package
+mvn -f client-api/pom.xml clean package
 
 export KAFKA_BOOTSTRAP_SERVERS=localhost:9092,localhost:9093,localhost:9094
 java -jar shop-api/target/shop-api-0.1.0-SNAPSHOT.jar \

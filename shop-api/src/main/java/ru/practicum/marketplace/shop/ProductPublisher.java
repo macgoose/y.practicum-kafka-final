@@ -7,6 +7,8 @@ import java.util.concurrent.ExecutionException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.confluent.kafka.schemaregistry.client.CachedSchemaRegistryClient;
+import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
 import io.confluent.kafka.schemaregistry.json.JsonSchemaUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,25 +26,32 @@ class ProductPublisher implements CommandLineRunner {
     private final ObjectMapper objectMapper;
     private final KafkaTemplate<String, JsonNode> kafkaTemplate;
     private final Resource productsFile;
-    private final JsonNode schema;
     private final String topic;
+    private final String registryUrl;
+    private final int schemaVersion;
 
     ProductPublisher(ObjectMapper objectMapper, KafkaTemplate<String, JsonNode> kafkaTemplate,
                      @Value("${shop.products-file}") Resource productsFile,
-                     @Value("classpath:shop-products.json") Resource schemaFile,
-                     @Value("${shop.topic}") String topic) throws IOException {
+                     @Value("${shop.topic}") String topic,
+                     @Value("${spring.kafka.producer.properties.schema.registry.url}") String registryUrl,
+                     @Value("${shop.schema-version}") int schemaVersion) {
         this.objectMapper = objectMapper;
         this.kafkaTemplate = kafkaTemplate;
         this.productsFile = productsFile;
         this.topic = topic;
-        try (InputStream input = schemaFile.getInputStream()) {
-            this.schema = objectMapper.readTree(input);
-        }
+        this.registryUrl = registryUrl;
+        this.schemaVersion = schemaVersion;
     }
 
     @Override
     public void run(String... args) throws IOException, InterruptedException {
         JsonNode products = readProducts();
+        if (products.isEmpty()) {
+            log.info("В {} нет товаров для отправки", productsFile.getDescription());
+            return;
+        }
+
+        JsonNode schema = loadSchema();
         for (JsonNode product : products) {
             String productId = product.get("product_id").textValue();
             try {
@@ -52,6 +61,15 @@ class ProductPublisher implements CommandLineRunner {
             }
         }
         log.info("Топик {} подтвердил приём {} товаров из {}", topic, products.size(), productsFile.getDescription());
+    }
+
+    private JsonNode loadSchema() throws IOException {
+        String subject = topic + "-value";
+        try (var registry = new CachedSchemaRegistryClient(registryUrl, 1)) {
+            return objectMapper.readTree(registry.getSchemaMetadata(subject, schemaVersion).getSchema());
+        } catch (IOException | RestClientException e) {
+            throw new IOException("Не удалось загрузить схему " + subject + " версии " + schemaVersion, e);
+        }
     }
 
     private JsonNode readProducts() throws IOException {

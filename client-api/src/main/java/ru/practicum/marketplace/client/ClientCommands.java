@@ -1,18 +1,18 @@
 package ru.practicum.marketplace.client;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.confluent.kafka.schemaregistry.client.CachedSchemaRegistryClient;
+import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
 import io.confluent.kafka.schemaregistry.json.JsonSchemaUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.core.io.Resource;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
@@ -27,20 +27,21 @@ class ClientCommands implements ApplicationRunner {
     private final ObjectMapper objectMapper;
     private final KafkaTemplate<String, JsonNode> kafkaTemplate;
     private final FileQueries fileQueries;
-    private final JsonNode schema;
     private final String topic;
+    private final String registryUrl;
+    private final int schemaVersion;
 
     ClientCommands(ObjectMapper objectMapper, KafkaTemplate<String, JsonNode> kafkaTemplate,
                    FileQueries fileQueries,
-                   @Value("classpath:client-requests.json") Resource schemaFile,
-                   @Value("${client.topic}") String topic) throws IOException {
+                   @Value("${client.topic}") String topic,
+                   @Value("${spring.kafka.producer.properties.schema.registry.url}") String registryUrl,
+                   @Value("${client.schema-version}") int schemaVersion) {
         this.objectMapper = objectMapper;
         this.kafkaTemplate = kafkaTemplate;
         this.fileQueries = fileQueries;
         this.topic = topic;
-        try (InputStream input = schemaFile.getInputStream()) {
-            this.schema = objectMapper.readTree(input);
-        }
+        this.registryUrl = registryUrl;
+        this.schemaVersion = schemaVersion;
     }
 
     @Override
@@ -72,16 +73,26 @@ class ClientCommands implements ApplicationRunner {
     }
 
     private void publish(String requestId, String key, String type, String field, String value)
-            throws InterruptedException {
+            throws IOException, InterruptedException {
         var event = objectMapper.createObjectNode()
                 .put("request_id", requestId)
                 .put("type", type)
                 .put("timestamp", Instant.now().toString())
                 .put(field, value);
+        JsonNode schema = loadSchema();
         try {
             kafkaTemplate.send(topic, key, JsonSchemaUtils.envelope(schema, event)).get();
         } catch (ExecutionException | RuntimeException e) {
             throw new IllegalStateException("Не удалось отправить запрос " + requestId + " в топик " + topic, e);
+        }
+    }
+
+    private JsonNode loadSchema() throws IOException {
+        String subject = topic + "-value";
+        try (var registry = new CachedSchemaRegistryClient(registryUrl, 1)) {
+            return objectMapper.readTree(registry.getSchemaMetadata(subject, schemaVersion).getSchema());
+        } catch (IOException | RestClientException e) {
+            throw new IOException("Не удалось загрузить схему " + subject + " версии " + schemaVersion, e);
         }
     }
 }

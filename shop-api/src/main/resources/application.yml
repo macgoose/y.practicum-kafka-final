@@ -20,3 +20,4 @@ spring:
 shop:
   products-file: classpath:products.json
   topic: shop.products.raw.v2
+  schema-version: 1

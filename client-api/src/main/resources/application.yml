@@ -21,3 +21,4 @@ client:
   products-file: classpath:products.jsonl
   recommendations-file: classpath:recommendations.jsonl
   topic: client.requests.v2
+  schema-version: 1
