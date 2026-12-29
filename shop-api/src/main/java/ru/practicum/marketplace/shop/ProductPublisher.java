@@ -7,6 +7,7 @@ import java.util.concurrent.ExecutionException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.confluent.kafka.schemaregistry.json.JsonSchemaUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,16 +22,22 @@ class ProductPublisher implements CommandLineRunner {
     private static final Logger log = LoggerFactory.getLogger(ProductPublisher.class);
 
     private final ObjectMapper objectMapper;
-    private final KafkaTemplate<String, String> kafkaTemplate;
+    private final KafkaTemplate<String, JsonNode> kafkaTemplate;
     private final Resource productsFile;
+    private final JsonNode schema;
     private final String topic;
 
-    ProductPublisher(ObjectMapper objectMapper, KafkaTemplate<String, String> kafkaTemplate,
-                     @Value("${shop.products-file}") Resource productsFile, @Value("${shop.topic}") String topic) {
+    ProductPublisher(ObjectMapper objectMapper, KafkaTemplate<String, JsonNode> kafkaTemplate,
+                     @Value("${shop.products-file}") Resource productsFile,
+                     @Value("classpath:shop-products.json") Resource schemaFile,
+                     @Value("${shop.topic}") String topic) throws IOException {
         this.objectMapper = objectMapper;
         this.kafkaTemplate = kafkaTemplate;
         this.productsFile = productsFile;
         this.topic = topic;
+        try (InputStream input = schemaFile.getInputStream()) {
+            this.schema = objectMapper.readTree(input);
+        }
     }
 
     @Override
@@ -38,9 +45,8 @@ class ProductPublisher implements CommandLineRunner {
         JsonNode products = readProducts();
         for (JsonNode product : products) {
             String productId = product.get("product_id").textValue();
-            String value = objectMapper.writeValueAsString(product);
             try {
-                kafkaTemplate.send(topic, productId, value).get();
+                kafkaTemplate.send(topic, productId, JsonSchemaUtils.envelope(schema, product)).get();
             } catch (ExecutionException | RuntimeException e) {
                 throw new IllegalStateException("Не удалось отправить товар " + productId + " в топик " + topic, e);
             }

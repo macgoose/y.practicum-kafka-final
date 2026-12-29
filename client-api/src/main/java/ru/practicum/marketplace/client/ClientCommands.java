@@ -1,16 +1,18 @@
 package ru.practicum.marketplace.client;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.confluent.kafka.schemaregistry.json.JsonSchemaUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.io.Resource;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
@@ -23,16 +25,22 @@ class ClientCommands implements ApplicationRunner {
             """;
 
     private final ObjectMapper objectMapper;
-    private final KafkaTemplate<String, String> kafkaTemplate;
+    private final KafkaTemplate<String, JsonNode> kafkaTemplate;
     private final FileQueries fileQueries;
+    private final JsonNode schema;
     private final String topic;
 
-    ClientCommands(ObjectMapper objectMapper, KafkaTemplate<String, String> kafkaTemplate,
-                   FileQueries fileQueries, @Value("${client.topic}") String topic) {
+    ClientCommands(ObjectMapper objectMapper, KafkaTemplate<String, JsonNode> kafkaTemplate,
+                   FileQueries fileQueries,
+                   @Value("classpath:client-requests.json") Resource schemaFile,
+                   @Value("${client.topic}") String topic) throws IOException {
         this.objectMapper = objectMapper;
         this.kafkaTemplate = kafkaTemplate;
         this.fileQueries = fileQueries;
         this.topic = topic;
+        try (InputStream input = schemaFile.getInputStream()) {
+            this.schema = objectMapper.readTree(input);
+        }
     }
 
     @Override
@@ -64,15 +72,14 @@ class ClientCommands implements ApplicationRunner {
     }
 
     private void publish(String requestId, String key, String type, String field, String value)
-            throws JsonProcessingException, InterruptedException {
+            throws InterruptedException {
         var event = objectMapper.createObjectNode()
                 .put("request_id", requestId)
                 .put("type", type)
                 .put("timestamp", Instant.now().toString())
                 .put(field, value);
-        String payload = objectMapper.writeValueAsString(event);
         try {
-            kafkaTemplate.send(topic, key, payload).get();
+            kafkaTemplate.send(topic, key, JsonSchemaUtils.envelope(schema, event)).get();
         } catch (ExecutionException | RuntimeException e) {
             throw new IllegalStateException("Не удалось отправить запрос " + requestId + " в топик " + topic, e);
         }

@@ -9,11 +9,15 @@ spring:
     producer:
       acks: all
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: io.confluent.kafka.serializers.json.KafkaJsonSchemaSerializer
       properties:
         enable.idempotence: true
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8081}
+        auto.register.schemas: false
+        normalize.schemas: true
+        json.fail.invalid.schema: true
 
 client:
   products-file: classpath:products.jsonl
   recommendations-file: classpath:recommendations.jsonl
-  topic: client.requests
+  topic: client.requests.v2
