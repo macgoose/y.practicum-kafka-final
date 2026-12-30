@@ -9,7 +9,7 @@ kafka_dir=$(cd -- "$script_dir" && pwd)
 if [[ "$#" -eq 0 ]]; then
     set -- docker compose
 fi
-compose=("$@" -f "$kafka_dir/docker-compose.yml")
+compose=("$@" -f "$kafka_dir/../compose.yml")
 admin_config=/etc/kafka/auth/admin.properties
 
 # Массив хранит команду и её аргументы отдельно. "${массив[@]}" раскрывает их без склеивания.
@@ -33,7 +33,7 @@ create_options=(
 )
 
 # Товары и запросы поступают в основной кластер.
-for topic in shop.products.raw shop.products.raw.v2 shop.products.allowed client.requests client.requests.v2; do
+for topic in shop.products.raw.v2 shop.products.allowed.v2 client.requests.v2; do
     "${primary_topics[@]}" "${create_options[@]}" --topic "$topic"
 done
 

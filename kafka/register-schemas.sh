@@ -5,9 +5,9 @@ script_dir=$(dirname -- "${BASH_SOURCE[0]}")
 registry_url="${SCHEMA_REGISTRY_URL:-http://localhost:8081}"
 
 # Schema Registry expects the schema document as a string inside a JSON object.
-for topic in shop.products.raw.v2 client.requests.v2; do
+for topic in shop.products.raw.v2 shop.products.allowed.v2 client.requests.v2; do
     case "$topic" in
-        shop.products.raw.v2) schema_file="$script_dir/schemas/shop-products.json" ;;
+        shop.products.raw.v2|shop.products.allowed.v2) schema_file="$script_dir/schemas/shop-products.json" ;;
         client.requests.v2) schema_file="$script_dir/schemas/client-requests.json" ;;
     esac
 
