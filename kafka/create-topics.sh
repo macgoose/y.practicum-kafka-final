@@ -33,7 +33,7 @@ create_options=(
 )
 
 # Товары и запросы поступают в основной кластер.
-for topic in shop.products.raw.v2 shop.products.allowed.v2 client.requests.v2; do
+for topic in shop.products.raw shop.products.allowed client.requests; do
     "${primary_topics[@]}" "${create_options[@]}" --topic "$topic"
 done
 

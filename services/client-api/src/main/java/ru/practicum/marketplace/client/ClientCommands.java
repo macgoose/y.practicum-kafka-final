@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
 class ClientCommands implements ApplicationRunner {
 
     private static final String USAGE = """
-            java -jar client-api.jar search "название товара"
+            java -jar client-api.jar search user-42 "название товара"
             java -jar client-api.jar recommendations user-42
             """;
 
@@ -51,34 +51,44 @@ class ClientCommands implements ApplicationRunner {
             System.out.print(USAGE);
             return;
         }
-        if (args.size() != 2 || args.get(1).isBlank()) {
-            throw new IllegalArgumentException("Укажите команду и аргумент.\n" + USAGE);
+        if (args.size() < 2 || args.get(1).isBlank()) {
+            throw new IllegalArgumentException("Укажите команду и идентификатор пользователя.\n" + USAGE);
         }
 
-        String argument = args.get(1).strip();
+        String userId = args.get(1).strip();
         String requestId = UUID.randomUUID().toString();
         JsonNode result;
         switch (args.getFirst()) {
             case "search" -> {
-                publish(requestId, requestId, "PRODUCT_SEARCH", "query", argument);
-                result = fileQueries.search(argument);
+                if (args.size() != 3 || args.get(2).isBlank()) {
+                    throw new IllegalArgumentException("Укажите идентификатор пользователя и поисковый запрос.\n" + USAGE);
+                }
+                String query = args.get(2).strip();
+                publish(requestId, requestId, "PRODUCT_SEARCH", userId, query);
+                result = fileQueries.search(query);
             }
             case "recommendations" -> {
-                publish(requestId, argument, "RECOMMENDATIONS_REQUESTED", "user_id", argument);
-                result = fileQueries.recommendations(argument);
+                if (args.size() != 2) {
+                    throw new IllegalArgumentException("Укажите только идентификатор пользователя.\n" + USAGE);
+                }
+                publish(requestId, userId, "RECOMMENDATIONS_REQUESTED", userId, null);
+                result = fileQueries.recommendations(userId);
             }
             default -> throw new IllegalArgumentException("Неизвестная команда " + args.getFirst() + "\n" + USAGE);
         }
         System.out.println(objectMapper.writeValueAsString(result));
     }
 
-    private void publish(String requestId, String key, String type, String field, String value)
+    private void publish(String requestId, String key, String type, String userId, String query)
             throws IOException, InterruptedException {
         var event = objectMapper.createObjectNode()
                 .put("request_id", requestId)
                 .put("type", type)
                 .put("timestamp", Instant.now().toString())
-                .put(field, value);
+                .put("user_id", userId);
+        if (query != null) {
+            event.put("query", query);
+        }
         JsonNode schema = loadSchema();
         try {
             kafkaTemplate.send(topic, key, JsonSchemaUtils.envelope(schema, event)).get();

@@ -1,32 +1,32 @@
 # Финальный проект Kafka
 
-Аналитическая платформа для маркетплейса. Сейчас стенд принимает товары и клиентские запросы, зеркалирует Kafka-топики и выгружает данные из зеркала в HDFS. Spark готов к пакетной обработке.
+Аналитическая платформа для маркетплейса. Стенд принимает товары и клиентские запросы, фильтрует запрещённые товары, зеркалирует Kafka-топики и выгружает данные из зеркала в HDFS. Пакетная задача Spark рассчитывает рекомендации, а отдельный публикатор отправляет готовый результат из HDFS в зеркальную Kafka.
 
 ## Технологии
 
-- Java 21, Maven, Spring Boot, Spring for Apache Kafka и Jackson.
+- Java 21, Maven, Spring Boot, Spring for Apache Kafka, Kafka Streams и Jackson.
 - Apache Kafka 4.1.1 в режиме KRaft, MirrorMaker 2, Confluent Schema Registry и JSON Schema.
 - Apache Hadoop 3.4.2 (HDFS), Apache Spark 3.5.6 Standalone, Docker Compose и OpenSSL.
 
 ## Архитектура и логика
 
-- [services/](services/) содержит Java-модули `shop-api`, `client-api` и `kafka-to-hdfs`. Общий [pom.xml](services/pom.xml) собирает их командой `mvn -f services/pom.xml package`.
+- [services/](services/) содержит Java-модули `shop-api`, `client-api`, `product-filter`, `kafka-to-hdfs` и `recommendations-publisher`. Общий [pom.xml](services/pom.xml) собирает их командой `mvn -f services/pom.xml package`.
 - [kafka/](kafka/) содержит схемы, настройки брокеров и MirrorMaker и скрипты подготовки учёток, топиков и ACL.
-- [analytics/](analytics/) содержит настройки HDFS. В стенде один NameNode, один DataNode и один Spark worker.
+- [analytics/](analytics/) содержит настройки HDFS и пакетную задачу Spark SQL. В стенде один NameNode, один DataNode и один Spark worker.
 - [compose.yml](compose.yml) связывает инфраструктуру в одном Compose-проекте. В обоих Kafka-кластерах по три узла KRaft. Приложения и MirrorMaker подключаются через `SASL_SSL` с SCRAM-учётками и ACL. Schema Registry хранит схемы в `_schemas` основного кластера, а потребители обоих кластеров используют один Registry.
 
 | Кластер | Топик | Назначение |
 | --- | --- | --- |
-| Основной | `shop.products.raw.v2` | SHOP API отправляет товары. Ключ — `product_id`. |
-| Основной | `shop.products.allowed.v2` | Выход фильтра для каталога и аналитики. Использует ту же JSON Schema товара. |
+| Основной | `shop.products.raw` | SHOP API отправляет товары. Ключ — `product_id`. |
+| Основной | `shop.products.allowed` | Выход фильтра для каталога и аналитики. Использует ту же JSON Schema товара. |
 | Основной | `shop.products.blocklist` | Состояние списка запретов по ключу `product_id`. Топик с компакцией. |
-| Основной | `client.requests.v2` | CLIENT API отправляет запросы поиска и рекомендаций. |
-| Зеркальный | `primary.shop.products.allowed.v2`, `primary.client.requests.v2` | MirrorMaker создаёт копии. Из них сервис выгрузки читает данные в HDFS. |
-| Зеркальный | `client.recommendations` | Выход будущего расчёта рекомендаций. Ключ — `user_id`. |
+| Основной | `client.requests` | CLIENT API отправляет запросы поиска и рекомендаций. |
+| Зеркальный | `primary.shop.products.allowed`, `primary.client.requests` | MirrorMaker создаёт копии. Из них сервис выгрузки читает данные в HDFS. |
+| Зеркальный | `client.recommendations` | Рекомендации из пакетного расчёта. Ключ — `user_id`. |
 
-MirrorMaker также копирует `shop.products.raw.v2`. JSON Schema записей `.v2` зарегистрирована в Registry. Приложения загружают версию 1 перед отправкой, а Kafka хранит значение с идентификатором схемы. Схемы лежат в [kafka/schemas/](kafka/schemas/).
+MirrorMaker также копирует `shop.products.raw`. Приложения загружают версию 1 JSON Schema перед отправкой, а Kafka хранит значение с идентификатором схемы. Схемы лежат в [kafka/schemas/](kafka/schemas/).
 
-SHOP API читает массив товаров из файла. CLIENT API публикует событие и после подтверждения Kafka ищет товары или готовые рекомендации в локальном JSONL. Пока используются демонстрационные файлы. Потоковый фильтр, выгрузка каталога через Kafka Connect и расчёт рекомендаций в Spark — следующие этапы.
+SHOP API читает массив товаров из файла. CLIENT API публикует событие и после подтверждения Kafka ищет товары или готовые рекомендации в локальном JSONL. Пока используются демонстрационные файлы. Выгрузка через Kafka Connect — следующий этап.
 
 Сервис `kafka-to-hdfs` декодирует обе схемы, пишет файлы в `/analytics/products-v2` и `/analytics/client-requests` и коммитит смещения после записи. Строка JSONL содержит `topic`, `partition`, `offset` и `payload`. Для дедупликации в Spark используйте первые три поля.
 
@@ -38,7 +38,7 @@ SHOP API читает массив товаров из файла. CLIENT API п
 bash start.sh
 ```
 
-Для Podman используйте `bash start.sh podman-compose`. Скрипт собирает модули, запускает инфраструктуру, готовит топики и права, регистрирует схемы и запускает выгрузку. Локальные ключи и пароли находятся в игнорируемых Git каталогах `kafka/.tls/` и `kafka/.auth/`.
+Для Podman используйте `bash start.sh podman-compose`. Скрипт собирает модули, запускает инфраструктуру, готовит топики и права, регистрирует схемы и запускает фильтр товаров и выгрузку в HDFS. Локальные ключи и пароли находятся в игнорируемых Git каталогах `kafka/.tls/` и `kafka/.auth/`.
 
 Запустите приложения в терминале:
 
@@ -46,7 +46,7 @@ bash start.sh
 export KAFKA_BOOTSTRAP_SERVERS=localhost:9092,localhost:9093,localhost:9094
 java -jar services/shop-api/target/shop-api-0.1.0-SNAPSHOT.jar \
   --spring.config.additional-location=file:./kafka/.auth/shop-api.properties
-java -jar services/client-api/target/client-api-0.1.0-SNAPSHOT.jar search "умные часы" \
+java -jar services/client-api/target/client-api-0.1.0-SNAPSHOT.jar search user-42 "умные часы" \
   --spring.config.additional-location=file:./kafka/.auth/client-api.properties
 java -jar services/client-api/target/client-api-0.1.0-SNAPSHOT.jar recommendations user-42 \
   --spring.config.additional-location=file:./kafka/.auth/client-api.properties
@@ -78,3 +78,160 @@ docker compose -f compose.yml exec -T spark-master /opt/spark/bin/spark-sql \
 ```
 
 Для остановки используйте `docker compose -f compose.yml down`. Состояние Kafka и HDFS хранится в именованных томах.
+
+Чтобы удалить данные Kafka, Schema Registry и HDFS этого проекта и заново инициализировать стенд под Podman, выполните:
+
+```bash
+podman-compose -f compose.yml --profile batch down --volumes &&
+    bash start.sh podman-compose
+```
+
+## Пакетный расчёт рекомендаций
+
+Spark рекурсивно читает JSONL из HDFS и дедуплицирует события по `(topic, partition, offset)`. Для товара берётся название из версии с самым поздним `updated_at`. Spark приводит запросы и названия к нижнему регистру, нормализует пробелы и ищет фразу как подстроку названия. Каждое совпадение даёт товару один балл за поисковое событие.
+
+Для каждого пользователя с событием `RECOMMENDATIONS_REQUESTED` формируется одна строка JSONL с `user_id` и упорядоченным массивом `product_ids`. При равных баллах порядок задаёт `product_id`. Если у пользователя нет совпадений, используется общий топ. Если совпадений нет и в общем рейтинге, массив пуст.
+
+После запуска стенда выполните команды из корня репозитория в Bash. Для Podman задайте `compose=(podman-compose -f compose.yml)`.
+
+```bash
+compose=(docker compose -f compose.yml)
+hdfs=("${compose[@]}" exec -T namenode hdfs dfs)
+
+run_recommendations() {
+    "${compose[@]}" exec -T spark-master /opt/spark/bin/spark-sql \
+        --master spark://spark-master:7077 --conf spark.driver.host=spark-master \
+        --conf spark.cores.max=2 --conf spark.sql.shuffle.partitions=8 \
+        --hivevar products_path="hdfs://namenode:8020$1/products-v2" \
+        --hivevar requests_path="hdfs://namenode:8020$1/client-requests" \
+        --hivevar output_path="hdfs://namenode:8020$2" --hivevar top_n="$3" \
+        -f /opt/analytics/recommendations.sql
+}
+
+output="/analytics/recommendations/$(date -u +%Y%m%dT%H%M%S)-$$"
+run_recommendations /analytics "$output" 10
+"${hdfs[@]}" -test -e "$output/_SUCCESS" &&
+    "${hdfs[@]}" -cat "$output/part-*"
+```
+
+Третий аргумент `run_recommendations` — положительный размер топа. Используйте отдельный выходной каталог для каждого запуска. Публикатор читает готовый каталог с маркером `_SUCCESS`.
+
+### Проверка на тестовых товарах
+
+В той же оболочке загрузите тестовые JSONL в отдельный каталог HDFS. В примере есть обновлённое название товара, дубликат Kafka offset, два пользователя с разными интересами, запрос по устаревшему названию и синтетический поиск без `user_id` для проверки общего рейтинга.
+
+```bash
+demo="/analytics/recommendations-demo-$(date -u +%Y%m%dT%H%M%S)-$$"
+"${hdfs[@]}" -mkdir -p "$demo/products-v2/partition-0" "$demo/client-requests/partition-0" "$demo/output"
+"${hdfs[@]}" -chown spark "$demo/output"
+"${hdfs[@]}" -put - "$demo/products-v2/partition-0/products.jsonl" \
+    < analytics/test-data/products/partition-0/products.jsonl
+"${hdfs[@]}" -put - "$demo/client-requests/partition-0/requests.jsonl" \
+    < analytics/test-data/requests/partition-0/requests.jsonl
+
+run_recommendations "$demo" "$demo/output/result" 3
+"${hdfs[@]}" -test -e "$demo/output/result/_SUCCESS" &&
+    "${hdfs[@]}" -cat "$demo/output/result/part-*" | jq -sc 'sort_by(.user_id)[]'
+```
+
+Ожидаемый результат:
+
+```jsonl
+{"user_id":"user-100","product_ids":["200","400","100"]}
+{"user_id":"user-17","product_ids":["300"]}
+{"user_id":"user-42","product_ids":["200","400"]}
+{"user_id":"user-99","product_ids":["200","400","100"]}
+```
+
+## Публикация рекомендаций в Kafka
+
+`start.sh` регистрирует JSON Schema `client.recommendations-value` и даёт SCRAM-учётке `recommendations-publisher` право записи в зеркальный топик `client.recommendations`. На уже запущенном стенде их можно подготовить отдельно:
+
+```bash
+mvn -f services/pom.xml package
+bash kafka/configure-recommendations-publisher.sh podman-compose
+bash kafka/register-schemas.sh client.recommendations
+```
+
+Для Docker Compose опустите аргумент `podman-compose`. Опубликуйте готовый расчёт, используя переменные из предыдущих примеров. Для тестового расчёта задайте `output="$demo/output/result"`.
+
+```bash
+"${compose[@]}" --profile batch run --rm --no-deps recommendations-publisher "hdfs://namenode:8020$output"
+```
+
+Публикатор ждёт подтверждения Kafka для каждой строки. Повторный запуск для того же каталога может добавить записи с теми же ключами.
+
+Для проверки прочитайте сообщения консольным потребителем Confluent. Ключ печатается перед JSON-значением через табуляцию. Например, тестовый расчёт даёт запись с ключом `user-42` и значением `{"user_id":"user-42","product_ids":["200","400"]}`. Для проверки пустых массивов повторите тестовый расчёт с пустым каталогом товаров и опубликуйте его отдельный результат.
+
+```bash
+"${compose[@]}" run --rm --no-deps \
+    -v "$PWD/kafka/.auth/mirror/admin.properties:/etc/kafka/auth/admin.properties:ro" \
+    -v "$PWD/kafka/.tls/ca.crt:/etc/kafka/tls/ca.crt:ro" \
+    --entrypoint /usr/bin/kafka-json-schema-console-consumer schema-registry \
+    --bootstrap-server mirror-1:29092 --topic client.recommendations \
+    --consumer.config /etc/kafka/auth/admin.properties \
+    --property schema.registry.url=http://schema-registry:8081 \
+    --property print.key=true --property key.deserializer=org.apache.kafka.common.serialization.StringDeserializer \
+    --from-beginning --timeout-ms 10000
+```
+
+## Сквозная проверка шага 3
+
+Запустите стенд и тест из корня репозитория. Для Docker Compose выполните команды без аргумента `podman-compose`.
+
+```bash
+bash start.sh podman-compose
+bash analytics/check-pipeline.sh podman-compose
+```
+
+Скрипт отправляет два тестовых товара со схемой товара в `shop.products.raw`. Фильтр пропускает их в `shop.products.allowed`. CLIENT API отправляет поисковые запросы и запросы рекомендаций от двух тестовых пользователей. У каждого запуска свои идентификаторы товаров и пользователей.
+
+Далее скрипт ждёт записи из зеркальных топиков в HDFS, запускает Spark с размером топа 1 и проверяет, что каждый тестовый пользователь получил свой товар. Публикатор отправляет рассчитанный пакет в `client.recommendations`, после чего консольный потребитель декодирует значения и сверяет рекомендации и ключи Kafka. При успехе скрипт выводит путь к отдельному результату в HDFS. При ошибке он завершится с ненулевым кодом.
+
+Запускайте тест на учебном стенде. Тестовые события остаются в Kafka и HDFS, а пакет Spark также включает рекомендации для пользователей из предыдущих запусков.
+
+## Потоковая фильтрация товаров
+
+`product-filter` читает `shop.products.raw` и проверяет ключ `product_id` по `GlobalKTable` из компактируемого топика `shop.products.blocklist`. При старте Kafka Streams восстанавливает список из топика. Разрешённые записи пересылаются в `shop.products.allowed` с исходным ключом и идентификатором схемы в значении. Изменения списка действуют после того, как фильтр применил их. Ранее опубликованные товары остаются в Kafka и HDFS.
+
+Управление списком после запуска стенда. Для Docker Compose замените первую строку на `compose=(docker compose -f compose.yml)`.
+
+```bash
+compose=(podman-compose -f compose.yml)
+blocklist=("${compose[@]}" --profile tools run --rm --no-deps -T blocklist-cli)
+"${blocklist[@]}" block 12345
+"${blocklist[@]}" list
+"${blocklist[@]}" unblock 12345
+```
+
+`list` печатает текущие идентификаторы, по одному на строку. `unblock` записывает tombstone с ключом товара и значением `null`.
+
+Для проверки на учебном стенде заблокируйте `12345` и перезапустите фильтр. Дождитесь перехода в `RUNNING` в логах, затем отправьте демонстрационные товары из SHOP API. Перед каждой отправкой запишите текущие конечные смещения обоих выходных топиков, чтобы проверять только новые сообщения.
+
+```bash
+"${blocklist[@]}" block 12345
+"${compose[@]}" restart product-filter
+"${compose[@]}" logs --tail 30 product-filter
+
+for entry in 'kafka-1 shop.products.allowed' 'mirror-1 primary.shop.products.allowed'; do
+    read -r broker topic <<< "$entry"
+    "${compose[@]}" exec -T "$broker" /opt/kafka/bin/kafka-get-offsets.sh \
+        --bootstrap-server "$broker:29092" --command-config /etc/kafka/auth/admin.properties \
+        --topic "$topic" --time latest
+done
+
+java -jar services/shop-api/target/shop-api-0.1.0-SNAPSHOT.jar \
+    --spring.config.additional-location=file:./kafka/.auth/shop-api.properties
+```
+
+Для чтения с сохранённого смещения используйте команду ниже. Для зеркала подставьте `broker=mirror-1` и `topic=primary.shop.products.allowed`. В первой партии ожидается только ключ `12346`. Затем выполните `"${blocklist[@]}" unblock 12345` и повторите проверку с новыми смещениями. После применения tombstone при повторной отправке ожидаются оба ключа. Перезапуск после `unblock` позволяет проверить восстановление уже обновлённого списка.
+
+```bash
+broker=kafka-1
+topic=shop.products.allowed
+offset=0 # Подставьте сохранённое конечное смещение партиции 0 для этого топика.
+"${compose[@]}" exec -T "$broker" /opt/kafka/bin/kafka-console-consumer.sh \
+    --bootstrap-server "$broker:29092" --consumer.config /etc/kafka/auth/admin.properties \
+    --topic "$topic" --partition 0 --offset "$offset" --timeout-ms 10000 \
+    --property print.key=true --property print.value=false
+```

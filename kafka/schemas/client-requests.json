@@ -3,7 +3,7 @@
   "title": "ClientRequest",
   "type": "object",
   "additionalProperties": false,
-  "required": ["request_id", "type", "timestamp"],
+  "required": ["request_id", "type", "timestamp", "user_id"],
   "properties": {
     "request_id": {"type": "string", "minLength": 1},
     "type": {"enum": ["PRODUCT_SEARCH", "RECOMMENDATIONS_REQUESTED"]},
@@ -14,12 +14,10 @@
   "oneOf": [
     {
       "properties": {"type": {"const": "PRODUCT_SEARCH"}},
-      "required": ["query"],
-      "not": {"required": ["user_id"]}
+      "required": ["query"]
     },
     {
       "properties": {"type": {"const": "RECOMMENDATIONS_REQUESTED"}},
-      "required": ["user_id"],
       "not": {"required": ["query"]}
     }
   ]

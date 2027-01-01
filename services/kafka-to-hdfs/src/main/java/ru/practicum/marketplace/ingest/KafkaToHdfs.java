@@ -30,8 +30,8 @@ import org.slf4j.LoggerFactory;
 public final class KafkaToHdfs {
 
     private static final Logger log = LoggerFactory.getLogger(KafkaToHdfs.class);
-    private static final String PRODUCTS = "primary.shop.products.allowed.v2";
-    private static final String REQUESTS = "primary.client.requests.v2";
+    private static final String PRODUCTS = "primary.shop.products.allowed";
+    private static final String REQUESTS = "primary.client.requests";
     private static final ObjectMapper json = new ObjectMapper();
 
     private KafkaToHdfs() {

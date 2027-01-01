@@ -48,9 +48,9 @@ mirror_acls=(
 
 # Каждое приложение может писать в свой топик.
 "${primary_acls[@]}" --add --allow-principal User:shop-api \
-    --topic shop.products.raw.v2 --operation Write
+    --topic shop.products.raw --operation Write
 "${primary_acls[@]}" --add --allow-principal User:client-api \
-    --topic client.requests.v2 --operation Write
+    --topic client.requests --operation Write
 
 # Registry хранит схемы в _schemas и использует свою группу.
 "${primary_acls[@]}" --add --allow-principal User:schema-registry \
@@ -60,13 +60,13 @@ mirror_acls=(
 
 # MirrorMaker читает исходные топики и управляет их копиями в зеркальном кластере.
 "${primary_acls[@]}" --add --allow-principal User:mirror-maker \
-    --topic shop.products.raw.v2 --topic shop.products.allowed.v2 \
-    --topic client.requests.v2 \
+    --topic shop.products.raw --topic shop.products.allowed \
+    --topic client.requests \
     --operation Read --operation DescribeConfigs
 
 "${mirror_acls[@]}" --add --allow-principal User:mirror-maker \
-    --topic primary.shop.products.allowed.v2 \
-    --topic primary.shop.products.raw.v2 --topic primary.client.requests.v2 \
+    --topic primary.shop.products.allowed \
+    --topic primary.shop.products.raw --topic primary.client.requests \
     --topic primary.heartbeats \
     --operation Create --operation Write --operation Alter --operation DescribeConfigs --operation AlterConfigs
 

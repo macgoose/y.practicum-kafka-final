@@ -200,6 +200,8 @@ services:
       - spark-master
     ports:
       - "127.0.0.1:8082:8080"
+    volumes:
+      - ./analytics/recommendations.sql:/opt/analytics/recommendations.sql:ro
 
   spark-worker:
     <<: *spark
@@ -236,6 +238,50 @@ services:
       - ./services/kafka-to-hdfs/target/kafka-to-hdfs-0.1.0-SNAPSHOT.jar:/opt/ingest/app.jar:ro
       - ./kafka/.auth/hdfs-ingest.properties:/etc/ingest/kafka.properties:ro
       - ./kafka/.tls/ca.crt:/etc/ingest/ca.crt:ro
+
+  recommendations-publisher:
+    image: docker.io/library/eclipse-temurin:21-jre
+    profiles: ["batch"]
+    entrypoint:
+      - java
+      - -Xmx512m
+      - -jar
+      - /opt/publisher/app.jar
+      - /etc/kafka/publisher.properties
+      - http://schema-registry:8081
+    volumes:
+      - ./services/recommendations-publisher/target/recommendations-publisher-0.1.0-SNAPSHOT.jar:/opt/publisher/app.jar:ro
+      - ./kafka/.auth/recommendations-publisher.properties:/etc/kafka/publisher.properties:ro
+      - ./kafka/.tls/ca.crt:/etc/kafka/tls/ca.crt:ro
+
+  product-filter:
+    image: docker.io/library/eclipse-temurin:21-jre
+    entrypoint:
+      - java
+      - -Xmx512m
+      - -jar
+      - /opt/filter/app.jar
+      - /etc/kafka/client.properties
+      - run
+    restart: on-failure
+    volumes:
+      - ./services/product-filter/target/product-filter-0.1.0-SNAPSHOT.jar:/opt/filter/app.jar:ro
+      - ./kafka/.auth/product-filter.properties:/etc/kafka/client.properties:ro
+      - ./kafka/.tls/ca.crt:/etc/kafka/tls/ca.crt:ro
+
+  blocklist-cli:
+    image: docker.io/library/eclipse-temurin:21-jre
+    profiles: ["tools"]
+    entrypoint:
+      - java
+      - -Xmx256m
+      - -jar
+      - /opt/filter/app.jar
+      - /etc/kafka/client.properties
+    volumes:
+      - ./services/product-filter/target/product-filter-0.1.0-SNAPSHOT.jar:/opt/filter/app.jar:ro
+      - ./kafka/.auth/blocklist-cli.properties:/etc/kafka/client.properties:ro
+      - ./kafka/.tls/ca.crt:/etc/kafka/tls/ca.crt:ro
 
 volumes:
   kafka-1-data:

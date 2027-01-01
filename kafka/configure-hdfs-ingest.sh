@@ -47,6 +47,6 @@ mirror_acls=(
     --bootstrap-server mirror-1:29092 --command-config /etc/kafka/auth/admin.properties
 )
 "${mirror_acls[@]}" --add --allow-principal User:hdfs-ingest --operation Read \
-    --topic primary.shop.products.allowed.v2 --topic primary.client.requests.v2
+    --topic primary.shop.products.allowed --topic primary.client.requests
 "${mirror_acls[@]}" --add --allow-principal User:hdfs-ingest --operation Read \
     --group analytics-hdfs-ingest

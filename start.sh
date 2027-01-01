@@ -31,7 +31,9 @@ done
 
 bash kafka/create-topics.sh "$@"
 bash kafka/configure-kafka-acls.sh "$@"
+bash kafka/configure-product-filter.sh "$@"
 bash kafka/configure-hdfs-ingest.sh "$@"
+bash kafka/configure-recommendations-publisher.sh "$@"
 "${compose[@]}" up -d schema-registry mirror-maker
 
 deadline=$((SECONDS + 90))
@@ -53,7 +55,9 @@ until curl --max-time 3 -fsS 'http://localhost:9870/jmx?qry=Hadoop:service=NameN
     fi
     sleep 2
 done
-"${compose[@]}" exec -T namenode hdfs dfs -mkdir -p /analytics/products-v2 /analytics/client-requests
+"${compose[@]}" exec -T namenode hdfs dfs -mkdir -p \
+    /analytics/products-v2 /analytics/client-requests /analytics/recommendations
 "${compose[@]}" exec -T namenode hdfs dfs -chown kafka-ingest /analytics/products-v2 /analytics/client-requests
-"${compose[@]}" up -d kafka-to-hdfs
+"${compose[@]}" exec -T namenode hdfs dfs -chown spark /analytics/recommendations
+"${compose[@]}" up -d kafka-to-hdfs product-filter
 "${compose[@]}" ps

@@ -20,5 +20,5 @@ spring:
 client:
   products-file: classpath:products.jsonl
   recommendations-file: classpath:recommendations.jsonl
-  topic: client.requests.v2
+  topic: client.requests
   schema-version: 1

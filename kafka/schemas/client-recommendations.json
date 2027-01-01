@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ClientRecommendations",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["user_id", "product_ids"],
+  "properties": {
+    "user_id": {"type": "string", "minLength": 1},
+    "product_ids": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    }
+  }
+}
