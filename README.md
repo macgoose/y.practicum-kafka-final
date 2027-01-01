@@ -1,16 +1,16 @@
 # Финальный проект Kafka
 
-Аналитическая платформа для маркетплейса. Стенд принимает товары и клиентские запросы, фильтрует запрещённые товары, зеркалирует Kafka-топики и выгружает данные из зеркала в HDFS. Пакетная задача Spark рассчитывает рекомендации, а отдельный публикатор отправляет готовый результат из HDFS в зеркальную Kafka.
+Аналитическая платформа для маркетплейса. Стенд принимает товары и клиентские запросы, фильтрует запрещённые товары и через Kafka Connect выгружает разрешённые товары в файл каталога. MirrorMaker копирует топики в зеркальную Kafka, откуда данные поступают в HDFS для расчёта рекомендаций в Spark.
 
 ## Технологии
 
 - Java 21, Maven, Spring Boot, Spring for Apache Kafka, Kafka Streams и Jackson.
-- Apache Kafka 4.1.1 в режиме KRaft, MirrorMaker 2, Confluent Schema Registry и JSON Schema.
+- Apache Kafka 4.1.1 в режиме KRaft, Kafka Connect, MirrorMaker 2, Confluent Schema Registry и JSON Schema.
 - Apache Hadoop 3.4.2 (HDFS), Apache Spark 3.5.6 Standalone, Docker Compose и OpenSSL.
 
 ## Архитектура и логика
 
-- [services/](services/) содержит Java-модули `shop-api`, `client-api`, `product-filter`, `kafka-to-hdfs` и `recommendations-publisher`. Общий [pom.xml](services/pom.xml) собирает их командой `mvn -f services/pom.xml package`.
+- [services/](services/) содержит Java-модули приложений, аналитики и конвертер каталога для Kafka Connect. Общий [pom.xml](services/pom.xml) собирает их командой `mvn -f services/pom.xml package`.
 - [kafka/](kafka/) содержит схемы, настройки брокеров и MirrorMaker и скрипты подготовки учёток, топиков и ACL.
 - [analytics/](analytics/) содержит настройки HDFS и пакетную задачу Spark SQL. В стенде один NameNode, один DataNode и один Spark worker.
 - [compose.yml](compose.yml) связывает инфраструктуру в одном Compose-проекте. В обоих Kafka-кластерах по три узла KRaft. Приложения и MirrorMaker подключаются через `SASL_SSL` с SCRAM-учётками и ACL. Schema Registry хранит схемы в `_schemas` основного кластера, а потребители обоих кластеров используют один Registry.
@@ -26,7 +26,7 @@
 
 MirrorMaker также копирует `shop.products.raw`. Приложения загружают версию 1 JSON Schema перед отправкой, а Kafka хранит значение с идентификатором схемы. Схемы лежат в [kafka/schemas/](kafka/schemas/).
 
-SHOP API читает массив товаров из файла. CLIENT API публикует событие и после подтверждения Kafka ищет товары или готовые рекомендации в локальном JSONL. Пока используются демонстрационные файлы. Выгрузка через Kafka Connect — следующий этап.
+SHOP API читает массив товаров из файла. CLIENT API публикует событие и после подтверждения Kafka ищет товары или готовые рекомендации в локальном JSONL. Для поиска по выгрузке Kafka Connect передайте `--client.products-file=file:./catalog/data/products.jsonl`.
 
 Сервис `kafka-to-hdfs` декодирует обе схемы, пишет файлы в `/analytics/products-v2` и `/analytics/client-requests` и коммитит смещения после записи. Строка JSONL содержит `topic`, `partition`, `offset` и `payload`. Для дедупликации в Spark используйте первые три поля.
 
@@ -38,7 +38,7 @@ SHOP API читает массив товаров из файла. CLIENT API п
 bash start.sh
 ```
 
-Для Podman используйте `bash start.sh podman-compose`. Скрипт собирает модули, запускает инфраструктуру, готовит топики и права, регистрирует схемы и запускает фильтр товаров и выгрузку в HDFS. Локальные ключи и пароли находятся в игнорируемых Git каталогах `kafka/.tls/` и `kafka/.auth/`.
+Для Podman используйте `bash start.sh podman-compose`. Скрипт собирает модули, запускает инфраструктуру, готовит топики и права, регистрирует схемы и запускает фильтр товаров, Kafka Connect и выгрузку в HDFS. Локальные ключи и пароли находятся в игнорируемых Git каталогах `kafka/.tls/` и `kafka/.auth/`.
 
 Запустите приложения в терминале:
 
@@ -234,4 +234,61 @@ offset=0 # Подставьте сохранённое конечное смещ
     --bootstrap-server "$broker:29092" --consumer.config /etc/kafka/auth/admin.properties \
     --topic "$topic" --partition 0 --offset "$offset" --timeout-ms 10000 \
     --property print.key=true --property print.value=false
+```
+
+## Выгрузка каталога через Kafka Connect
+
+Worker `catalog-connect` запускается через `start.sh`. Коннектор `products-file` читает `shop.products.allowed` основного кластера с отдельной SCRAM-учёткой. Конвертер получает схему из Schema Registry и передаёт `FileStreamSinkConnector` одну строку JSON на товар. Каталог `catalog/data/` сохраняется на хосте между запусками.
+
+```bash
+curl -fsS http://localhost:8083/connectors/products-file/status | jq
+tail -n 10 catalog/data/products.jsonl | jq -c '{product_id, name}'
+podman-compose -f compose.yml logs --tail 100 catalog-connect
+```
+
+У коннектора и его задачи ожидается статус `RUNNING`. Файл появляется после первой выгрузки. Он хранит историю записей. Повторная отправка товара или повторное чтение Kafka после сбоя может добавить ещё одну строку с тем же `product_id`.
+
+Для проверки создайте два товара с уникальными идентификаторами. Команды для Docker Compose используют `compose=(docker compose -f compose.yml)`.
+
+```bash
+compose=(podman-compose -f compose.yml)
+blocklist=("${compose[@]}" --profile tools run --rm --no-deps -T blocklist-cli)
+test_id="catalog-$(date -u +%Y%m%dT%H%M%S)-$$"
+demo_dir=$(mktemp -d)
+jq --arg id "$test_id" 'to_entries | map(
+    .key as $n | .value | .product_id = ($id + "-" + ($n | tostring)) |
+    .name = .product_id
+)' services/shop-api/src/main/resources/products.json > "$demo_dir/products.json"
+
+"${blocklist[@]}" block "$test_id-0"
+"${compose[@]}" restart product-filter
+"${compose[@]}" logs --tail 30 product-filter
+```
+
+Когда фильтр снова перейдёт в `RUNNING`, отправьте товары. После появления разрешённого товара в файле проверьте, что поиск возвращает товар `-1` и пропускает заблокированный товар `-0`.
+
+```bash
+shop=(java -jar services/shop-api/target/shop-api-0.1.0-SNAPSHOT.jar
+    --spring.config.additional-location=file:./kafka/.auth/shop-api.properties)
+search=(java -jar services/client-api/target/client-api-0.1.0-SNAPSHOT.jar
+    --spring.config.additional-location=file:./kafka/.auth/client-api.properties
+    --client.products-file=file:./catalog/data/products.jsonl search "$test_id")
+
+"${shop[@]}" "--shop.products-file=file:$demo_dir/products.json"
+jq -c --arg id "$test_id" 'select(.product_id | startswith($id))' catalog/data/products.jsonl
+"${search[@]}" "$test_id-1"
+"${search[@]}" "$test_id-0" # Ожидается [].
+
+"${blocklist[@]}" unblock "$test_id-0"
+"${compose[@]}" restart product-filter
+"${compose[@]}" logs --tail 30 product-filter
+```
+
+После перехода фильтра в `RUNNING` повторно отправьте только разблокированный товар. Дождитесь его появления в файле и повторите поиск.
+
+```bash
+jq '[.[0]]' "$demo_dir/products.json" > "$demo_dir/unblocked.json"
+"${shop[@]}" "--shop.products-file=file:$demo_dir/unblocked.json"
+jq -c --arg id "$test_id-0" 'select(.product_id == $id)' catalog/data/products.jsonl
+"${search[@]}" "$test_id-0"
 ```

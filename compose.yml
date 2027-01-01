@@ -283,6 +283,36 @@ services:
       - ./kafka/.auth/blocklist-cli.properties:/etc/kafka/client.properties:ro
       - ./kafka/.tls/ca.crt:/etc/kafka/tls/ca.crt:ro
 
+  catalog-connect:
+    <<: *kafka
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        umask 077
+        worker=$$(mktemp)
+        cat /etc/catalog/connect-standalone.properties /etc/catalog/kafka.properties > "$$worker"
+        sed 's/^/consumer./' /etc/catalog/kafka.properties >> "$$worker"
+        mkdir -p /tmp/catalog-plugins/converter /tmp/catalog-plugins/filestream
+        cp /opt/catalog-build/catalog-connect-0.1.0-SNAPSHOT.jar \
+          /opt/catalog-build/plugin-dependencies/*.jar /tmp/catalog-plugins/converter/
+        cp /opt/kafka/libs/connect-file-*.jar /tmp/catalog-plugins/filestream/
+        umask 022
+        exec /opt/kafka/bin/connect-standalone.sh "$$worker" /etc/catalog/products-file.properties
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx512m"
+    restart: on-failure
+    ports:
+      - "127.0.0.1:8083:8083"
+    volumes:
+      - ./catalog/connect-standalone.properties:/etc/catalog/connect-standalone.properties:ro
+      - ./catalog/products-file.properties:/etc/catalog/products-file.properties:ro
+      - ./catalog/data:/var/lib/catalog
+      - ./services/catalog-connect/target:/opt/catalog-build:ro
+      - ./kafka/.auth/catalog-connect.properties:/etc/catalog/kafka.properties:ro
+      - ./kafka/.tls/ca.crt:/etc/kafka/tls/ca.crt:ro
+
 volumes:
   kafka-1-data:
     name: practicum-kafka-final_kafka-1-data

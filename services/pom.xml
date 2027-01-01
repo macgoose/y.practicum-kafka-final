@@ -26,6 +26,7 @@
         <module>kafka-to-hdfs</module>
         <module>recommendations-publisher</module>
         <module>product-filter</module>
+        <module>catalog-connect</module>
     </modules>
 
     <repositories>
