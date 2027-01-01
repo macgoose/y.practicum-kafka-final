@@ -25,11 +25,11 @@ public final class ProductJsonConverter implements Converter {
 
     @Override
     public SchemaAndValue toConnectData(String topic, byte[] value) {
-        JsonNode product = decoder.deserialize(topic, value);
-        if (product == null || !product.isObject()) {
-            throw new DataException("Expected a JSON product object in " + topic);
+        JsonNode record = decoder.deserialize(topic, value);
+        if (record == null || !record.isObject()) {
+            throw new DataException("Expected a JSON object in " + topic);
         }
-        return new SchemaAndValue(Schema.STRING_SCHEMA, product.toString());
+        return new SchemaAndValue(Schema.STRING_SCHEMA, record.toString());
     }
 
     @Override

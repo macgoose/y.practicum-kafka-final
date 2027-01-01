@@ -8,6 +8,9 @@ if [[ "$#" -eq 0 ]]; then
 fi
 compose=("$@" -f "$project_dir/compose.yml")
 
+# podman-compose exec -T still attaches stdin. Startup does not read terminal input.
+exec </dev/null
+
 # Собираем все Java-модули и готовим сертификаты и файлы учётных данных.
 "${MAVEN:-mvn}" -B -ntp -f services/pom.xml package
 bash kafka/generate-kafka-tls.sh
@@ -18,11 +21,12 @@ bash kafka/generate-schema-registry-auth.sh
 "${compose[@]}" up -d kafka-1 kafka-2 kafka-3 mirror-1 mirror-2 mirror-3 namenode datanode spark-master spark-worker
 for broker in kafka-1 mirror-1; do
     deadline=$((SECONDS + 90))
-    until timeout 10s "${compose[@]}" exec -T "$broker" /opt/kafka/bin/kafka-metadata-quorum.sh \
+    until quorum_status=$(timeout 10s "${compose[@]}" exec -T "$broker" /opt/kafka/bin/kafka-metadata-quorum.sh \
         --bootstrap-server "$broker:29092" --command-config /etc/kafka/auth/admin.properties \
-        describe --status > /dev/null 2>&1; do
+        describe --status 2>&1); do
         if (( SECONDS >= deadline )); then
             printf 'Kafka на %s не ответила за 90 секунд.\n' "$broker" >&2
+            printf '%s\n' "$quorum_status" >&2
             exit 1
         fi
         sleep 2

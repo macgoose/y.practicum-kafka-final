@@ -1,9 +1,11 @@
 package ru.practicum.marketplace.client;
 
 import java.io.BufferedReader;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.NoSuchFileException;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -46,24 +48,28 @@ class FileQueries {
         return matches;
     }
 
-    ArrayNode recommendations(String userId) throws IOException {
-        ArrayNode result = objectMapper.createArrayNode();
-        readObjects(recommendationsFile, record -> {
-            String recordUserId = requiredText(record, "user_id");
-            if (userId.equals(recordUserId)) {
-                JsonNode productIds = record.path("product_ids");
-                if (!(productIds instanceof ArrayNode ids)) {
-                    throw new IllegalArgumentException("Поле product_ids должно быть массивом");
+    ArrayNode findRecommendations(String userId) throws IOException {
+        ArrayNode latest = objectMapper.createArrayNode();
+        try {
+            readObjects(recommendationsFile, record -> {
+                if (!userId.equals(requiredText(record, "user_id"))) {
+                    return;
                 }
-                for (JsonNode productId : ids) {
-                    if (!productId.isTextual() || productId.textValue().isBlank()) {
+                if (!(record.path("product_ids") instanceof ArrayNode ids)) {
+                    throw new IllegalArgumentException("Ожидается массив в поле product_ids");
+                }
+                for (JsonNode id : ids) {
+                    if (!id.isTextual() || id.textValue().isBlank()) {
                         throw new IllegalArgumentException("Поле product_ids должно содержать непустые строки");
                     }
                 }
-                result.removeAll().addAll(ids);
-            }
-        });
-        return result;
+                latest.removeAll().addAll(ids);
+            });
+        } catch (FileNotFoundException | NoSuchFileException e) {
+            // Kafka Connect creates the export when it starts writing recommendations.
+            return objectMapper.createArrayNode();
+        }
+        return latest;
     }
 
     private void readObjects(Resource file, Consumer<JsonNode> handleRecord) throws IOException {

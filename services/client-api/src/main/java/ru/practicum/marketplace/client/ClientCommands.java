@@ -72,7 +72,7 @@ class ClientCommands implements ApplicationRunner {
                     throw new IllegalArgumentException("Укажите только идентификатор пользователя.\n" + USAGE);
                 }
                 publish(requestId, userId, "RECOMMENDATIONS_REQUESTED", userId, null);
-                result = fileQueries.recommendations(userId);
+                result = fileQueries.findRecommendations(userId);
             }
             default -> throw new IllegalArgumentException("Неизвестная команда " + args.getFirst() + "\n" + USAGE);
         }

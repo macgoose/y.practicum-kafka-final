@@ -299,7 +299,9 @@ services:
           /opt/catalog-build/plugin-dependencies/*.jar /tmp/catalog-plugins/converter/
         cp /opt/kafka/libs/connect-file-*.jar /tmp/catalog-plugins/filestream/
         umask 022
-        exec /opt/kafka/bin/connect-standalone.sh "$$worker" /etc/catalog/products-file.properties
+        exec /opt/kafka/bin/connect-standalone.sh "$$worker" /etc/catalog/products-file.properties \
+          /etc/catalog/client-requests-file.properties /etc/catalog/blocklist-file.properties \
+          /etc/catalog/recommendations-file.properties
     environment:
       KAFKA_HEAP_OPTS: "-Xms128m -Xmx512m"
     restart: on-failure
@@ -308,9 +310,13 @@ services:
     volumes:
       - ./catalog/connect-standalone.properties:/etc/catalog/connect-standalone.properties:ro
       - ./catalog/products-file.properties:/etc/catalog/products-file.properties:ro
+      - ./catalog/client-requests-file.properties:/etc/catalog/client-requests-file.properties:ro
+      - ./catalog/blocklist-file.properties:/etc/catalog/blocklist-file.properties:ro
+      - ./catalog/recommendations-file.properties:/etc/catalog/recommendations-file.properties:ro
       - ./catalog/data:/var/lib/catalog
       - ./services/catalog-connect/target:/opt/catalog-build:ro
       - ./kafka/.auth/catalog-connect.properties:/etc/catalog/kafka.properties:ro
+      - ./kafka/.auth/catalog-connect-mirror.properties:/etc/catalog/mirror-kafka.properties:ro
       - ./kafka/.tls/ca.crt:/etc/kafka/tls/ca.crt:ro
 
 volumes:

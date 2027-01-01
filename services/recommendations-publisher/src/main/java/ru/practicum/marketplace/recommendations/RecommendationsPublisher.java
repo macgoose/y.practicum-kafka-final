@@ -52,14 +52,15 @@ public final class RecommendationsPublisher {
             }
             kafka.setProperty("acks", "all");
             kafka.setProperty("enable.idempotence", "true");
+            kafka.setProperty("key.serializer", StringSerializer.class.getName());
+            kafka.setProperty("value.serializer", KafkaJsonSchemaSerializer.class.getName());
             kafka.setProperty("schema.registry.url", args[1]);
             kafka.setProperty("auto.register.schemas", "false");
             kafka.setProperty("normalize.schemas", "true");
             kafka.setProperty("json.fail.invalid.schema", "true");
 
             try (var registry = new CachedSchemaRegistryClient(args[1], 1);
-                 var producer = new KafkaProducer<>(kafka, new StringSerializer(),
-                         new KafkaJsonSchemaSerializer<JsonNode>())) {
+                 var producer = new KafkaProducer<String, JsonNode>(kafka)) {
                 var schema = json.readTree(registry.getLatestSchemaMetadata(TOPIC + "-value").getSchema());
                 long published = 0;
                 for (var file : hdfs.listStatus(directory, path -> path.getName().startsWith("part-"))) {

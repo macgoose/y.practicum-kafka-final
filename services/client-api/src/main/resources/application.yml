@@ -18,7 +18,7 @@ spring:
         json.fail.invalid.schema: true
 
 client:
-  products-file: classpath:products.jsonl
-  recommendations-file: classpath:recommendations.jsonl
+  products-file: file:./catalog/data/products.jsonl
+  recommendations-file: file:./catalog/data/recommendations.jsonl
   topic: client.requests
   schema-version: 1
