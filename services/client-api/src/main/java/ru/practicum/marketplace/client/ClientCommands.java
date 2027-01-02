@@ -64,7 +64,7 @@ class ClientCommands implements ApplicationRunner {
                     throw new IllegalArgumentException("Укажите идентификатор пользователя и поисковый запрос.\n" + USAGE);
                 }
                 String query = args.get(2).strip();
-                publish(requestId, requestId, "PRODUCT_SEARCH", userId, query);
+                publish(requestId, userId, "PRODUCT_SEARCH", userId, query);
                 result = fileQueries.search(query);
             }
             case "recommendations" -> {
@@ -72,7 +72,8 @@ class ClientCommands implements ApplicationRunner {
                     throw new IllegalArgumentException("Укажите только идентификатор пользователя.\n" + USAGE);
                 }
                 publish(requestId, userId, "RECOMMENDATIONS_REQUESTED", userId, null);
-                result = fileQueries.findRecommendations(userId);
+                System.err.println("Ожидаю рекомендации по запросу " + requestId);
+                result = fileQueries.awaitRecommendations(userId, requestId);
             }
             default -> throw new IllegalArgumentException("Неизвестная команда " + args.getFirst() + "\n" + USAGE);
         }

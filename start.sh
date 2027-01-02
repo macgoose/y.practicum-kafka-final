@@ -4,7 +4,11 @@ set -euo pipefail
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$project_dir"
 if [[ "$#" -eq 0 ]]; then
-    set -- docker compose
+    if command -v docker >/dev/null; then
+        set -- docker compose
+    else
+        set -- podman-compose
+    fi
 fi
 compose=("$@" -f "$project_dir/compose.yml")
 
@@ -61,9 +65,9 @@ until curl --max-time 3 -fsS 'http://localhost:9870/jmx?qry=Hadoop:service=NameN
     sleep 2
 done
 "${compose[@]}" exec -T namenode hdfs dfs -mkdir -p \
-    /analytics/products-v2 /analytics/client-requests /analytics/recommendations
-"${compose[@]}" exec -T namenode hdfs dfs -chown kafka-ingest /analytics/products-v2 /analytics/client-requests
+    /analytics/products /analytics/client-requests /analytics/recommendations
+"${compose[@]}" exec -T namenode hdfs dfs -chown kafka-ingest /analytics/products /analytics/client-requests
 "${compose[@]}" exec -T namenode hdfs dfs -chown spark /analytics/recommendations
 mkdir -p catalog/data
-"${compose[@]}" up -d kafka-to-hdfs product-filter catalog-connect
+"${compose[@]}" up -d kafka-to-hdfs product-filter catalog-connect recommendations-worker recommendations-publisher
 "${compose[@]}" ps

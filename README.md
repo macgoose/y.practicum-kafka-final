@@ -2,6 +2,28 @@
 
 Аналитическая платформа для маркетплейса. Стенд принимает товары и клиентские запросы, фильтрует запрещённые товары и через Kafka Connect выгружает разрешённые товары в файл каталога. MirrorMaker копирует топики в зеркальную Kafka, откуда данные поступают в HDFS для расчёта рекомендаций в Spark.
 
+## Быстрый старт
+
+Нужны JDK 21, Maven, Docker Compose или Podman с podman-compose, Bash, OpenSSL, curl и jq. Из корня проекта один раз запустите стенд. Если Docker отсутствует, скрипт выберет Podman. Явно выбрать Podman можно командой `./start.sh podman-compose`.
+
+```bash
+./start.sh
+```
+
+Дальше достаточно трёх команд.
+
+```bash
+./app products
+./app search user-42 "умные часы"
+./app recommendations user-42
+```
+
+- `./app products` отправляет [пример товаров](services/shop-api/src/main/resources/products.json). Для своего JSON-массива используйте `./app products ./products.json`. После подтверждения Kafka команда до 30 секунд ждёт появления версий товаров в каталоге по `product_id` и `updated_at`, учитывая выгрузку списка запретов. При таймауте товары уже отправлены.
+- `search` возвращает JSON-массив товаров и записывает поисковое событие.
+- `recommendations` дожидается ответа на конкретный запрос и выводит JSON-массив идентификаторов. Пустой массив означает, что расчёт завершён без совпадений. При таймауте команда завершается с ошибкой. Время ожидания по умолчанию 180 секунд, его можно изменить переменной `CLIENT_TIMEOUT_SECONDS` (в Spring Boot также доступна настройка `client.timeout-seconds`).
+
+Стенд запускает расчёт и публикацию автоматически. Доставка каталога и истории в HDFS асинхронна. Расчёт учитывает данные, доступные в HDFS к началу обработки пакета. Учётные данные и сертификаты остаются локально в `kafka/.auth/` и `kafka/.tls/`.
+
 ## Технологии
 
 - Java 21, Maven, Spring Boot, Spring for Apache Kafka, Kafka Streams и Jackson.
@@ -14,6 +36,7 @@
 - [Асинхронные системные потоки](system-flow.md) показывают наполнение каталога, сбор данных в HDFS, пакетный расчёт и публикацию рекомендаций.
 
 - [services/](services/) содержит Java-модули приложений, аналитики и конвертер каталога для Kafka Connect. Общий [pom.xml](services/pom.xml) собирает их командой `mvn -f services/pom.xml package`.
+- [recommendations-worker](services/recommendations-worker/) — Java-приложение Spark Structured Streaming. Maven компилирует модуль для Java 11 из образа Spark. Сам Spark предоставляет библиотеки при запуске через `spark-submit`.
 - [kafka/](kafka/) содержит схемы, настройки брокеров и MirrorMaker и скрипты подготовки учёток, топиков и ACL.
 - [analytics/](analytics/) содержит настройки HDFS и пакетную задачу Spark SQL. В стенде один NameNode, один DataNode и один Spark worker.
 - [compose.yml](compose.yml) связывает инфраструктуру в одном Compose-проекте. В обоих Kafka-кластерах по три узла KRaft. Приложения и MirrorMaker подключаются через `SASL_SSL` с SCRAM-учётками и ACL. Schema Registry хранит схемы в `_schemas` основного кластера, а потребители обоих кластеров используют один Registry.
@@ -29,21 +52,14 @@
 
 MirrorMaker также копирует `shop.products.raw`. Приложения загружают версию json schema перед отправкой, а Kafka хранит значение с идентификатором схемы. Схемы лежат в [kafka/schemas/](kafka/schemas/).
 
-SHOP API читает массив товаров из JSON-файла и публикует каждый товар в топик `shop.products.raw` основного кластера. CLIENT API публикует событие в `client.requests` и читает результат из файлов Kafka Connect. Поиск использует `catalog/data/products.jsonl`, а команда рекомендаций берёт последнюю строку для нужного `user_id` из `catalog/data/recommendations.jsonl`.
+SHOP API читает массив товаров из JSON-файла и публикует каждый товар в топик `shop.products.raw` основного кластера. CLIENT API публикует событие в `client.requests` и читает результат из файлов Kafka Connect. Поиск использует `catalog/data/products.jsonl`, а команда рекомендаций ждёт строку с нужными `user_id` и `request_id` из `catalog/data/recommendations.jsonl`.
 
-Сервис `kafka-to-hdfs` читает разрешённые товары и клиентские запросы из зеркальной Kafka. Он пишет товары в `/analytics/products-v2`, а запросы в `/analytics/client-requests`. Оба пути находятся в HDFS. Spark читает из них два набора данных с разными схемами. Сервис подтверждает смещения в Kafka после записи файлов.
+Сервис `kafka-to-hdfs` читает разрешённые товары и клиентские запросы из зеркальной Kafka. Он пишет товары в `/analytics/products`, а запросы в `/analytics/client-requests`. Оба пути находятся в HDFS. Spark читает из них два набора данных с разными схемами. Сервис подтверждает смещения в Kafka после записи файлов.
 
-## Запуск
+## Диагностика
 
-Нужны JDK 21, Maven, Docker Compose, OpenSSL, curl и jq. Из корня репозитория запустите:
+Дальнейшие команды нужны только для диагностики и ручных экспериментов. Локальный интеграционный тест расчёта запускается командой `tests/recommendations.sh` после сборки `mvn -f services/pom.xml -pl recommendations-worker package`. Нужны jq и `SPARK_HOME`, указывающий на Spark 3.5.6 с Java 11 или 17.
 
-```bash
-bash start.sh
-```
-
-Для Podman используйте `bash start.sh podman-compose`. Скрипт собирает модули, запускает инфраструктуру, готовит топики и права, регистрирует схемы и запускает фильтр товаров, Kafka Connect и выгрузку в HDFS. Локальные ключи и пароли находятся в игнорируемых Git каталогах `kafka/.tls/` и `kafka/.auth/`.
-
-## Проверка
 
 ```bash
 docker compose -f compose.yml ps
@@ -66,46 +82,13 @@ docker compose -f compose.yml exec -T spark-master /opt/spark/bin/spark-sql \
       SELECT COUNT(DISTINCT topic, partition, offset) AS request_count FROM requests;"
 ```
 
-## Сценарий получения рекомендаций
-
-Выполняйте команды из корня репозитория в одной оболочке Bash.
-
-1. [Запустите стенд](#запуск). Kafka, HDFS и фоновые сервисы должны работать до отправки товаров и запросов.
-2. [Опубликуйте товары через SHOP API](#публикация-товаров). Дождитесь, пока разрешённые товары появятся в `catalog/data/products.jsonl`.
-3. [Отправьте поиск и запрос рекомендаций через CLIENT API](#отправка-клиентских-запросов). Используйте одного пользователя для обеих команд. Первый вызов `recommendations` может вернуть `[]`.
-4. [Проверьте появление файлов в HDFS](#проверка). Для расчёта нужны товары в `/analytics/products-v2` и клиентские события в `/analytics/client-requests`.
-5. [Запустите расчёт в Spark](#пакетный-расчёт-рекомендаций). Команда выведет результат из HDFS после появления маркера `_SUCCESS`.
-6. [Запустите публикатор](#публикация-рекомендаций-в-kafka). Он отправит результат в зеркальный топик `client.recommendations`.
-7. [Проверьте рекомендации через CLIENT API](#проверка-рекомендаций-через-client-api) после того, как Kafka Connect выгрузит результат в `catalog/data/recommendations.jsonl`.
-
-### Публикация товаров
-
-```bash
-export KAFKA_BOOTSTRAP_SERVERS=localhost:9092,localhost:9093,localhost:9094
-java -jar services/shop-api/target/shop-api-0.1.0-SNAPSHOT.jar \
-  --spring.config.additional-location=file:./kafka/.auth/shop-api.properties
-```
-
-Свой JSON-файл товаров можно указать через `--shop.products-file=file:...`. Для другой зарегистрированной версии схемы используйте `--shop.schema-version=N`. Адрес Registry по умолчанию — `http://localhost:8081`, переопределяется через `SCHEMA_REGISTRY_URL`.
-
-### Отправка клиентских запросов
-
-```bash
-java -jar services/client-api/target/client-api-0.1.0-SNAPSHOT.jar search user-42 "умные часы" \
-  --spring.config.additional-location=file:./kafka/.auth/client-api.properties
-java -jar services/client-api/target/client-api-0.1.0-SNAPSHOT.jar recommendations user-42 \
-  --spring.config.additional-location=file:./kafka/.auth/client-api.properties
-```
-
-Путь к файлу товаров для поиска можно переопределить через `--client.products-file=file:...`. Для другой зарегистрированной версии схемы используйте `--client.schema-version=N`.
-
 ## Пакетный расчёт рекомендаций
 
 Spark рекурсивно читает JSONL из HDFS и дедуплицирует события по `(topic, partition, offset)`. Для товара берётся название из версии с самым поздним `updated_at`. Spark приводит запросы и названия к нижнему регистру, нормализует пробелы и ищет фразу как подстроку названия. Каждое совпадение даёт товару один балл за поисковое событие.
 
-Для каждого пользователя с событием `RECOMMENDATIONS_REQUESTED` формируется одна строка JSONL с `user_id` и упорядоченным массивом `product_ids`. При равных баллах порядок задаёт `product_id`. Если у пользователя нет совпадений, используется общий топ. Если совпадений нет и в общем рейтинге, массив пуст.
+Для каждого запроса `RECOMMENDATIONS_REQUESTED` формируется одна строка JSONL с `request_id`, `user_id` и упорядоченным массивом `product_ids`. При равных баллах порядок задаёт `product_id`. Если у пользователя нет совпадений, используется общий топ. Если совпадений нет и в общем рейтинге, массив пуст.
 
-Когда в HDFS появятся файлы с товарами и запросами, выполните команды ниже. Для Podman замените первую строку на `compose=(podman-compose -f compose.yml)`.
+Для ручного пересчёта всей истории после появления данных в HDFS используйте команды ниже. Для Podman замените первую строку на `compose=(podman-compose -f compose.yml)`.
 
 ```bash
 compose=(docker compose -f compose.yml)
@@ -115,9 +98,9 @@ output="/analytics/recommendations/$(date -u +%Y%m%dT%H%M%S)-$$"
 "${compose[@]}" exec -T spark-master /opt/spark/bin/spark-sql \
     --master spark://spark-master:7077 --conf spark.driver.host=spark-master \
     --conf spark.cores.max=2 --conf spark.sql.shuffle.partitions=8 \
-    --hivevar products_path=hdfs://namenode:8020/analytics/products-v2 \
+    --hivevar products_path=hdfs://namenode:8020/analytics/products \
     --hivevar requests_path=hdfs://namenode:8020/analytics/client-requests \
-    --hivevar output_path="hdfs://namenode:8020$output" --hivevar top_n=10 \
+    --hivevar request_source=client_events --hivevar output_path="hdfs://namenode:8020$output" --hivevar top_n=10 \
     -f /opt/analytics/recommendations.sql
 
 "${hdfs[@]}" -test -e "$output/_SUCCESS" && "${hdfs[@]}" -cat "$output/part-*"
@@ -138,7 +121,7 @@ bash kafka/register-schemas.sh client.recommendations
 Для Docker Compose опустите аргумент `podman-compose`. Опубликуйте готовый расчёт в той же оболочке, где заданы `compose` и `output`.
 
 ```bash
-"${compose[@]}" --profile batch run --rm --no-deps recommendations-publisher "hdfs://namenode:8020$output"
+"${compose[@]}" run --rm --no-deps recommendations-publisher "hdfs://namenode:8020$output"
 ```
 
 Публикатор ждёт подтверждения Kafka для каждой строки. Повторный запуск для того же каталога может добавить записи с теми же ключами.
@@ -155,18 +138,6 @@ sed 's|^ssl.truststore.location=.*|ssl.truststore.location=/etc/schema-registry/
     --property print.key=true --property key.deserializer=org.apache.kafka.common.serialization.StringDeserializer \
     --from-beginning --timeout-ms 10000
 ```
-
-## Проверка рекомендаций через CLIENT API
-
-Дождитесь, пока последняя строка для `user-42` в файле Kafka Connect совпадёт с результатом Spark для этого пользователя.
-
-```bash
-jq -c 'select(.user_id == "user-42")' catalog/data/recommendations.jsonl | tail -n 1
-java -jar services/client-api/target/client-api-0.1.0-SNAPSHOT.jar recommendations user-42 \
-  --spring.config.additional-location=file:./kafka/.auth/client-api.properties
-```
-
-CLIENT API вернёт массив `product_ids` из этой строки. Если записи для пользователя ещё нет, он вернёт `[]`. Путь к файлу можно переопределить через `--client.recommendations-file=file:...`.
 
 ## Потоковая фильтрация товаров
 
@@ -288,6 +259,6 @@ jq -c --arg id "$test_id-0" 'select(.product_id == $id)' catalog/data/products.j
 Чтобы удалить данные Kafka, Schema Registry и HDFS этого проекта и заново инициализировать стенд под Podman, выполните:
 
 ```bash
-podman-compose -f compose.yml --profile batch down --volumes &&
+podman-compose -f compose.yml down --volumes &&
     bash start.sh podman-compose
 ```

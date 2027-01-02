@@ -74,7 +74,7 @@ public final class KafkaToHdfs {
                 Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
                 for (TopicPartition partition : records.partitions()) {
                     var batch = records.records(partition);
-                    String dataset = partition.topic().equals(PRODUCTS) ? "products-v2" : "client-requests";
+                    String dataset = partition.topic().equals(PRODUCTS) ? "products" : "client-requests";
                     var directory = new Path("/analytics/" + dataset + "/partition-" + partition.partition());
                     var range = batch.getFirst().offset() + "-" + batch.getLast().offset();
                     var rows = new ArrayList<ObjectNode>(batch.size());

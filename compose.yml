@@ -239,9 +239,36 @@ services:
       - ./kafka/.auth/hdfs-ingest.properties:/etc/ingest/kafka.properties:ro
       - ./kafka/.tls/ca.crt:/etc/ingest/ca.crt:ro
 
+  recommendations-worker:
+    <<: *spark
+    hostname: recommendations-worker
+    restart: on-failure
+    depends_on: [spark-master, spark-worker, namenode, datanode]
+    entrypoint:
+      - /opt/spark/bin/spark-submit
+      - --master
+      - spark://spark-master:7077
+      - --conf
+      - spark.driver.host=recommendations-worker
+      - --conf
+      - spark.cores.max=1
+      - --conf
+      - spark.sql.shuffle.partitions=8
+      - --class
+      - ru.practicum.marketplace.recommendations.RecommendationsWorker
+      - /opt/worker/app.jar
+      - hdfs://namenode:8020/analytics
+      - /opt/analytics/recommendations.sql
+    volumes:
+      - ./services/recommendations-worker/target/recommendations-worker-0.1.0-SNAPSHOT.jar:/opt/worker/app.jar:ro
+      - ./analytics/recommendations.sql:/opt/analytics/recommendations.sql:ro
+
   recommendations-publisher:
     image: docker.io/library/eclipse-temurin:21-jre
-    profiles: ["batch"]
+    restart: on-failure
+    environment:
+      HADOOP_USER_NAME: spark
+    command: ["--watch", "hdfs://namenode:8020/analytics/recommendations"]
     entrypoint:
       - java
       - -Xmx512m

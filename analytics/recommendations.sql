@@ -14,7 +14,7 @@ CREATE OR REPLACE TEMPORARY VIEW request_batches (
     topic STRING,
     partition INT,
     offset BIGINT,
-    payload STRUCT<type: STRING, query: STRING, user_id: STRING>
+    payload STRUCT<request_id: STRING, type: STRING, query: STRING, user_id: STRING>
 ) USING json OPTIONS (
     path '${hivevar:requests_path}',
     recursiveFileLookup 'true',
@@ -84,8 +84,8 @@ GROUP BY user_id;
 
 INSERT OVERWRITE DIRECTORY '${hivevar:output_path}' USING json
 WITH requested_users AS (
-    SELECT DISTINCT payload.user_id AS user_id
-    FROM client_events
+    SELECT DISTINCT payload.user_id AS user_id, payload.request_id AS request_id
+    FROM ${hivevar:request_source}
     WHERE payload.type = 'RECOMMENDATIONS_REQUESTED' AND payload.user_id IS NOT NULL
 ),
 global_top AS (
@@ -93,7 +93,7 @@ global_top AS (
     FROM ranked_recommendations
     WHERE user_id IS NULL
 )
-SELECT users.user_id, coalesce(personal.product_ids, global_top.product_ids) AS product_ids
+SELECT users.user_id, users.request_id, coalesce(personal.product_ids, global_top.product_ids) AS product_ids
 FROM requested_users AS users
 LEFT JOIN ranked_recommendations AS personal ON personal.user_id = users.user_id
 CROSS JOIN global_top;

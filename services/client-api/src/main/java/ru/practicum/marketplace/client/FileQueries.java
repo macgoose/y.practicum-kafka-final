@@ -1,11 +1,14 @@
 package ru.practicum.marketplace.client;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.NoSuchFileException;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -25,9 +28,12 @@ class FileQueries {
     private final ObjectReader jsonReader;
     private final Resource productsFile;
     private final Resource recommendationsFile;
+    private final Duration timeout;
 
     FileQueries(ObjectMapper objectMapper, @Value("${client.products-file}") Resource productsFile,
-                @Value("${client.recommendations-file}") Resource recommendationsFile) {
+                @Value("${client.recommendations-file}") Resource recommendationsFile,
+                @Value("${client.timeout-seconds:180}") long timeoutSeconds) {
+        this.timeout = Duration.ofSeconds(timeoutSeconds);
         this.objectMapper = objectMapper;
         this.jsonReader = objectMapper.reader()
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -39,6 +45,9 @@ class FileQueries {
     ArrayNode search(String query) throws IOException {
         String normalizedQuery = query.toLowerCase(Locale.ROOT);
         ArrayNode matches = objectMapper.createArrayNode();
+        if (!productsFile.exists()) {
+            return matches;
+        }
         readObjects(productsFile, product -> {
             String name = requiredText(product, "name");
             if (name.toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
@@ -48,28 +57,41 @@ class FileQueries {
         return matches;
     }
 
-    ArrayNode findRecommendations(String userId) throws IOException {
-        ArrayNode latest = objectMapper.createArrayNode();
-        try {
-            readObjects(recommendationsFile, record -> {
-                if (!userId.equals(requiredText(record, "user_id"))) {
-                    return;
-                }
-                if (!(record.path("product_ids") instanceof ArrayNode ids)) {
-                    throw new IllegalArgumentException("Ожидается массив в поле product_ids");
-                }
-                for (JsonNode id : ids) {
-                    if (!id.isTextual() || id.textValue().isBlank()) {
-                        throw new IllegalArgumentException("Поле product_ids должно содержать непустые строки");
+    ArrayNode awaitRecommendations(String userId, String requestId) throws IOException, InterruptedException {
+        long start = System.nanoTime();
+        long offset = 0;
+        do {
+            try (var input = recommendationsFile.getInputStream()) {
+                input.skipNBytes(offset);
+                var line = new ByteArrayOutputStream();
+                var reader = new BufferedInputStream(input);
+                for (int b; (b = reader.read()) != -1;) {
+                    if (b != '\n') {
+                        line.write(b);
+                        continue;
+                    }
+                    offset += line.size() + 1;
+                    var record = jsonReader.readTree(line.toByteArray());
+                    line.reset();
+                    if (requestId.equals(record.path("request_id").asText())
+                            && userId.equals(record.path("user_id").asText())) {
+                        if (!(record.path("product_ids") instanceof ArrayNode ids)) {
+                            throw new IOException("Ожидается массив в поле product_ids");
+                        }
+                        for (JsonNode id : ids) {
+                            if (!id.isTextual() || id.textValue().isBlank()) {
+                                throw new IOException("Поле product_ids должно содержать непустые строки");
+                            }
+                        }
+                        return ids;
                     }
                 }
-                latest.removeAll().addAll(ids);
-            });
-        } catch (FileNotFoundException | NoSuchFileException e) {
-            // Kafka Connect creates the export when it starts writing recommendations.
-            return objectMapper.createArrayNode();
-        }
-        return latest;
+            } catch (FileNotFoundException | NoSuchFileException e) {
+                // Kafka Connect creates the file on first publication.
+            }
+            Thread.sleep(500);
+        } while (System.nanoTime() - start < timeout.toNanos());
+        throw new IOException("Истекло время ожидания рекомендаций для запроса " + requestId);
     }
 
     private void readObjects(Resource file, Consumer<JsonNode> handleRecord) throws IOException {

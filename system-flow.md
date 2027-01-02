@@ -37,14 +37,14 @@ sequenceDiagram
     MM->>Mirror: Записать копии с префиксом primary.
     Mirror-->>Ingest: primary.client.requests и primary.shop.products.allowed
     Ingest->>Ingest: Декодировать значения через Schema Registry
-    Ingest->>HDFS: Записать JSONL в /analytics/client-requests и /analytics/products-v2
+    Ingest->>HDFS: Записать JSONL в /analytics/client-requests и /analytics/products
     HDFS-->>Ingest: Пакет записан
     Ingest->>Mirror: Зафиксировать смещения Kafka
 ```
 
 ## Пакетный расчёт и публикация рекомендаций
 
-На стенде расчёт Spark и публикатор запускаются отдельными командами. Входные данные берутся из выгрузки HDFS, доступной на момент расчёта.
+Сервис `recommendations-worker` через Spark Structured Streaming каждые 5 секунд проверяет новые файлы клиентских событий. Он запускает пакетный SQL только при наличии запросов рекомендаций. Spark сохраняет прогресс в `/analytics/recommendations/checkpoint`. При первом запуске обрабатываются и существующие файлы. Входные данные берутся из выгрузки HDFS, доступной на момент расчёта.
 
 ```mermaid
 sequenceDiagram
@@ -57,16 +57,18 @@ sequenceDiagram
     HDFS-->>Spark: Входные данные
     Spark->>Spark: Дедуплицировать события и выбрать актуальные версии товаров
     Spark->>Spark: Построить личный и общий топ по событиям PRODUCT_SEARCH
-    Spark->>Spark: Выбрать пользователей с RECOMMENDATIONS_REQUESTED
+    Spark->>Spark: Выбрать request_id и user_id из нового пакета
     Spark->>Spark: Для каждого выбрать личный топ, общий топ или пустой массив
     Spark->>HDFS: Записать результат в JSONL и завершить расчёт с маркером _SUCCESS
 
     Publisher->>HDFS: Проверить _SUCCESS и прочитать готовый результат
-    HDFS-->>Publisher: Записи с user_id и упорядоченным массивом product_ids
+    HDFS-->>Publisher: Записи с request_id, user_id и упорядоченным массивом product_ids
     loop Для каждой записи
         Publisher->>Mirror: Записать в client.recommendations с ключом user_id
         Mirror-->>Publisher: Подтвердить запись
     end
 ```
 
-Kafka Connect выгружает записи из зеркального топика `client.recommendations` в `catalog/data/recommendations.jsonl`. После выгрузки запись доступна при следующем вызове `recommendations`. Команды поиска и получения рекомендаций приведены в [пользовательских сценариях](user-flow.md).
+Kafka Connect выгружает записи из зеркального топика `client.recommendations` в `catalog/data/recommendations.jsonl`. Клиент ждёт строку с теми же `request_id` и `user_id`.
+
+Публикатор проверяет каталоги в `/analytics/recommendations/outbox`. После подтверждения всех сообщений Kafka он переносит пакет в `/analytics/recommendations/published`. При сбое публикация повторяется, поэтому возможны дубли с тем же `request_id`.

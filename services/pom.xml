@@ -24,6 +24,7 @@
         <module>shop-api</module>
         <module>client-api</module>
         <module>kafka-to-hdfs</module>
+        <module>recommendations-worker</module>
         <module>recommendations-publisher</module>
         <module>product-filter</module>
         <module>catalog-connect</module>

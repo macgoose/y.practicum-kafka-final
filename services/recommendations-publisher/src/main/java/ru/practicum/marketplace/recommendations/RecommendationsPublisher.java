@@ -32,6 +32,10 @@ public final class RecommendationsPublisher {
     private RecommendationsPublisher() {}
 
     public static void main(String[] args) throws IOException, RestClientException, InterruptedException {
+        if (args.length == 4 && "--watch".equals(args[2])) {
+            watch(args, new Path(args[3]));
+            return;
+        }
         if (args.length != 3) {
             throw new IllegalArgumentException("Usage: java -jar app.jar <kafka.properties> <registry-url> <hdfs-result-uri>");
         }
@@ -41,35 +45,66 @@ public final class RecommendationsPublisher {
             throw new IllegalArgumentException("Specify a full hdfs:// URI for the Spark result");
         }
         try (var hdfs = FileSystem.newInstance(directory.toUri(), new Configuration())) {
-            var marker = new Path(directory, "_SUCCESS");
-            if (!hdfs.exists(marker) || !hdfs.getFileStatus(marker).isFile()) {
-                throw new IOException("Spark completion marker missing: " + marker);
-            }
+            publish(args, hdfs, directory);
+        }
+    }
 
-            var kafka = new Properties();
-            try (var input = Files.newInputStream(java.nio.file.Path.of(args[0]))) {
-                kafka.load(input);
-            }
-            kafka.setProperty("acks", "all");
-            kafka.setProperty("enable.idempotence", "true");
-            kafka.setProperty("key.serializer", StringSerializer.class.getName());
-            kafka.setProperty("value.serializer", KafkaJsonSchemaSerializer.class.getName());
-            kafka.setProperty("schema.registry.url", args[1]);
-            kafka.setProperty("auto.register.schemas", "false");
-            kafka.setProperty("normalize.schemas", "true");
-            kafka.setProperty("json.fail.invalid.schema", "true");
-
-            try (var registry = new CachedSchemaRegistryClient(args[1], 1);
-                 var producer = new KafkaProducer<String, JsonNode>(kafka)) {
-                var schema = json.readTree(registry.getLatestSchemaMetadata(TOPIC + "-value").getSchema());
-                long published = 0;
-                for (var file : hdfs.listStatus(directory, path -> path.getName().startsWith("part-"))) {
-                    if (file.isFile()) {
-                        published += publishFile(hdfs, file.getPath(), producer, schema);
+    private static void watch(String[] args, Path root) throws IOException, InterruptedException {
+        var outbox = new Path(root, "outbox");
+        var published = new Path(root, "published");
+        try (var hdfs = FileSystem.newInstance(root.toUri(), new Configuration())) {
+            hdfs.mkdirs(outbox);
+            hdfs.mkdirs(published);
+            while (true) {
+                try {
+                    for (var batch : hdfs.listStatus(outbox)) {
+                        var directory = batch.getPath();
+                        if (!batch.isDirectory() || !hdfs.exists(new Path(directory, "_SUCCESS"))) {
+                            continue;
+                        }
+                        publish(args, hdfs, directory);
+                        if (!hdfs.rename(directory, new Path(published, directory.getName()))) {
+                            throw new IOException("Cannot archive " + directory);
+                        }
                     }
+                } catch (IOException | RestClientException | RuntimeException e) {
+                    log.error("Publication failed, retrying in 5 seconds", e);
+                    Thread.sleep(5000);
+                    continue;
                 }
-                log.info("Published {} recommendations from {} to {}", published, directory, TOPIC);
+                Thread.sleep(1000);
             }
+        }
+    }
+
+    private static void publish(String[] args, FileSystem hdfs, Path directory)
+            throws IOException, RestClientException, InterruptedException {
+        var marker = new Path(directory, "_SUCCESS");
+        if (!hdfs.exists(marker) || !hdfs.getFileStatus(marker).isFile()) {
+            throw new IOException("Spark completion marker missing: " + marker);
+        }
+        var kafka = new Properties();
+        try (var input = Files.newInputStream(java.nio.file.Path.of(args[0]))) {
+            kafka.load(input);
+        }
+        kafka.setProperty("acks", "all");
+        kafka.setProperty("enable.idempotence", "true");
+        kafka.setProperty("key.serializer", StringSerializer.class.getName());
+        kafka.setProperty("value.serializer", KafkaJsonSchemaSerializer.class.getName());
+        kafka.setProperty("schema.registry.url", args[1]);
+        kafka.setProperty("auto.register.schemas", "false");
+        kafka.setProperty("normalize.schemas", "true");
+        kafka.setProperty("json.fail.invalid.schema", "true");
+        try (var registry = new CachedSchemaRegistryClient(args[1], 1);
+             var producer = new KafkaProducer<String, JsonNode>(kafka)) {
+            var schema = json.readTree(registry.getLatestSchemaMetadata(TOPIC + "-value").getSchema());
+            long published = 0;
+            for (var file : hdfs.listStatus(directory, path -> path.getName().startsWith("part-"))) {
+                if (file.isFile()) {
+                    published += publishFile(hdfs, file.getPath(), producer, schema);
+                }
+            }
+            log.info("Published {} recommendations from {} to {}", published, directory, TOPIC);
         }
     }
 
